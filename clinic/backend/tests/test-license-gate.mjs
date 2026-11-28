@@ -1,4 +1,5 @@
 // Test d'intégration de la porte de licence côté app (sans base de données).
+import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -7,14 +8,17 @@ import { fileURLToPath } from 'url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-lic-'))
 
-// Pointer la licence vers un dossier temporaire + clé publique de test (= l'embarquée)
+// Paire Ed25519 éphémère : la clé PUBLIQUE est fournie à la porte (LICENSE_PUBLIC_KEY)
+// pour vérifier les signatures, la PRIVÉE sert à émettre des licences de test.
+// La porte reste pleinement active : signature, expiration et verrou machine vérifiés.
 process.env.DB_DIR = path.join(tmp, 'db')
-process.env.LICENSE_PUBLIC_KEY = fs.readFileSync(path.join(here, '..', '..', 'saas', 'keys', 'license-public.pem'), 'utf8')
+const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
+process.env.LICENSE_PUBLIC_KEY = publicKey.export({ type: 'spki', format: 'pem' })
 delete process.env.SAAS_URL   // hors ligne
 
 const license = await import('../src/lib/license.js')
-const { issueLicense } = await import('../../saas/shared/license.js')
-const priv = fs.readFileSync(path.join(here, '..', '..', 'saas', 'keys', 'license-private.pem'), 'utf8')
+const { issueLicense } = await import('../../../shared/license.js')
+const priv = privateKey.export({ type: 'pkcs8', format: 'pem' })
 
 const fp = license.fingerprint()
 let pass = 0, fail = 0
