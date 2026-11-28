@@ -30,10 +30,16 @@ app.use(cookieParser())
 const CORS_ORIGINS = (process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)
 app.use((req, res, next) => {
   const origin = req.headers.origin
-  if (origin && (CORS_ORIGINS.includes('*') || CORS_ORIGINS.includes(origin))) {
+  const explicit = !!origin && CORS_ORIGINS.includes(origin)
+  const wildcard = CORS_ORIGINS.includes('*')
+  if (origin && (explicit || wildcard)) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Vary', 'Origin')
-    res.setHeader('Access-Control-Allow-Credentials', 'true')
+    // Les cookies de session ne sont acceptés que pour une origine explicitement
+    // autorisée : on ne combine jamais credentials avec un '*' qui refléterait
+    // n'importe quelle origine (sinon n'importe quel site pourrait agir au nom
+    // de l'utilisateur connecté).
+    if (explicit) res.setHeader('Access-Control-Allow-Credentials', 'true')
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   }
