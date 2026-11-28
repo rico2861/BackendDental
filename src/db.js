@@ -16,7 +16,7 @@ let impl = null
 
 async function init() {
   if (impl) return impl
-  const url = process.env.SAAS_DB_URL
+  const url = (process.env.SAAS_DB_URL || '').trim()   // .trim() : absorbe un espace/retour à la ligne collé par erreur
   if (url) {
     const { default: pg } = await import('pg')
     const pool = new pg.Pool({ connectionString: url, ssl: /supabase|railway|render/.test(url) ? { rejectUnauthorized: false } : undefined, max: 8 })

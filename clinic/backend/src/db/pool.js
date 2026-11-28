@@ -27,7 +27,7 @@ const norm = v => v === undefined ? null
   : v instanceof Date ? v.toISOString()
   : (v && typeof v === 'object' && !Array.isArray(v) && !ArrayBuffer.isView(v)) ? JSON.stringify(v) : v
 
-const DB_URL = process.env.DATABASE_URL || process.env.CLINIC_DB_URL || ''
+const DB_URL = (process.env.DATABASE_URL || process.env.CLINIC_DB_URL || '').trim()   // .trim() : absorbe un espace/retour à la ligne collé par erreur dans Render
 const TZ = String(process.env.CLINIC_TZ || 'America/Port-au-Prince').replace(/'/g, '')
 
 export let pool, q, dumpDb, dumpDbWithLsn
