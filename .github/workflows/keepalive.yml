@@ -1,0 +1,23 @@
+name: keep-backend-awake
+# Garde le backend Render éveillé pendant les heures d'ouverture de la clinique
+# (évite le cold start ~30-50 s au premier chargement). Ping la route légère /api/ping.
+on:
+  schedule:
+    # GitHub Actions utilise l'heure UTC. Haïti = UTC-5 (hiver).
+    # 7h00 -> 17h50 heure d'Haïti = 12:00 -> 22:00 UTC, toutes les 10 minutes.
+    # (Si Haïti passe à l'heure d'été UTC-4, décaler la plage d'une heure : 11-21.)
+    - cron: '*/10 12-22 * * *'
+  workflow_dispatch: {}   # permet aussi de lancer le ping à la main depuis l'onglet Actions
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /api/ping
+        run: |
+          URL="https://backenddental.onrender.com/api/ping"
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 70 "$URL" || echo 000)
+            if [ "$code" = "200" ]; then echo "OK ($code)"; exit 0; fi
+            echo "tentative $i : HTTP $code (réveil en cours ?)"; sleep 30
+          done
+          echo "Ping échoué après 3 tentatives"; exit 1
