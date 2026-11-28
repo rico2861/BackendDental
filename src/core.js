@@ -210,7 +210,8 @@ export async function accountMe(clinicId) {
   const licenses = (await q('select key,plan,starts_at,ends_at,status,created_at from saas.license_keys where clinic_id=$1 order by created_at desc', [clinicId])).rows
   const payments = (await q('select id,method,plan,amount,currency,status,created_at from saas.payments where clinic_id=$1 order by created_at desc limit 20', [clinicId])).rows
   const hasTrial = (await q("select 1 from saas.subscriptions where clinic_id=$1 and plan='trial'", [clinicId])).rows.length > 0
-  return { clinic: publicClinic(c), subscription: sub ? { plan: sub.plan, period_end: sub.period_end, status: effectiveStatus(sub) } : null, prices: prices(), trial_used: hasTrial, licenses, payments }
+  const adminProvisioned = (await q("select 1 from saas.events where clinic_id=$1 and type='admin_provisioned' limit 1", [clinicId])).rows.length > 0
+  return { clinic: publicClinic(c), subscription: sub ? { plan: sub.plan, period_end: sub.period_end, status: effectiveStatus(sub) } : null, prices: prices(), trial_used: hasTrial, admin_provisioned: adminProvisioned, licenses, payments }
 }
 
 // Choix du plan. Essai = licence immédiate (gratuit). Payant = paiement d'abord.
