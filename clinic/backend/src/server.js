@@ -193,8 +193,10 @@ const loginLimiter = rateLimit({ windowMs: 15 * 60e3, limit: 40, standardHeaders
 app.post('/api/login', loginLimiter, wrap(async (req, res) => {
   const email = clean(req.body.email)?.toLowerCase(), pw = req.body.password   // « email » = adresse e-mail ou nom d'utilisateur
   const u = email && typeof pw === 'string' ? (await q(email.includes('@') ? 'select * from users where email=$1' : 'select * from users where upper(username)=upper($1)', [email])).rows[0] : null
-  if (u?.locked_until && u.locked_until > new Date()) { await hist(req, u, email, false, 'locked'); return fail(res, 429, 'Compte temporairement verrouillé') }
-  if (!u || !(await bcrypt.compare(pw || '', u.password_hash))) { console.warn('Connexion refusée :', u ? 'mot de passe incorrect' : 'identifiant inconnu'); if (u) await failLogin(u); await hist(req, u, email, false, 'bad_password'); return fail(res, 401, 'Identifiants invalides') }
+  // Les échecs de connexion sont aussi tracés dans le Journal (audit_logs) → visibles dans « Journal ».
+  const auditLoginFail = u2 => u2 ? q('insert into audit_logs(clinic_id,user_id,action,table_name,record_id,details,ip) values($1,$2,$3,$4,$5,$6,$7)', [u2.clinic_id, u2.id, 'LOGIN_FAILED', 'users', u2.id, { reason: u2.locked_until > new Date() ? 'locked' : 'bad_password' }, req.ip]).catch(() => {}) : Promise.resolve()
+  if (u?.locked_until && u.locked_until > new Date()) { await hist(req, u, email, false, 'locked'); await auditLoginFail(u); return fail(res, 429, 'Compte temporairement verrouillé') }
+  if (!u || !(await bcrypt.compare(pw || '', u.password_hash))) { console.warn('Connexion refusée :', u ? 'mot de passe incorrect' : 'identifiant inconnu'); if (u) await failLogin(u); await hist(req, u, email, false, 'bad_password'); await auditLoginFail(u); return fail(res, 401, 'Identifiants invalides') }
   if (u.status !== 'active') { await hist(req, u, email, false, 'account_' + u.status); return fail(res, 403, 'Compte bloqué ou désactivé') }
   if (u.is_emergency && !(u.emergency_until > new Date())) { await hist(req, u, email, false, 'emergency_inactive'); return fail(res, 403, 'Compte de secours non activé (activation en console : npm run recuperation)') }
   if (u.totp_enabled || u.mfa_email) { const mail = u.mfa_email ? await sendEmailCode(q, u) : null, rc = (await q('select count(*)::int n from recovery_codes where user_id=$1 and used_at is null', [u.id]).catch(() => ({ rows: [{ n: 0 }] }))).rows[0].n
