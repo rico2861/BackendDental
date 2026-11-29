@@ -126,6 +126,10 @@ async function subscriptionOk(clinicId) {
 }
 const need = (...ps) => [auth, async (req, res, next) => {
   if (req.user.must_change_password) return fail(res, 403, 'Changement de mot de passe obligatoire', 'PASSWORD_CHANGE_REQUIRED')
+  // On n'exige la vérification que si un envoi d'e-mail est réellement possible (SMTP, Resend ou relais SaaS) :
+  // sans transport, l'utilisateur ne pourrait jamais recevoir le code → on évite tout verrouillage définitif.
+  if (req.user.email && req.user.email_verified === false && (process.env.SMTP_HOST || process.env.RESEND_API_KEY || process.env.SAAS_URL))
+    return fail(res, 403, 'Vérification de votre adresse e-mail requise', 'EMAIL_VERIFY_REQUIRED')
   if (adminish(req.user) && req.user.req2fa && !req.user.totp_enabled && !req.user.mfa_email) return fail(res, 403, "Activez l'authentification à deux facteurs", 'TWOFA_SETUP_REQUIRED')
   if (ps.length && !ps.some(p => req.perms.has(p))) return fail(res, 403, 'Permission refusée')
   if (process.env.DATABASE_URL && !await subscriptionOk(req.user.clinic_id)) return fail(res, 402, "Abonnement expiré ou suspendu. Renouvelez pour rétablir l'accès ; vos données sont conservées.", 'SUBSCRIPTION')
@@ -257,7 +261,8 @@ app.post('/api/login/owner/resend', loginLimiter, wrap(async (req, res) => {
 app.post('/api/logout', wrap(async (req, res) => { try { const d = jwt.verify(req.cookies.dl || '', SECRET); if (d.sid) await q('update user_sessions set revoked_at=now() where id=$1', [d.sid]) } catch {} res.clearCookie('dl'); res.json({ ok: true }) }))
 app.get('/api/me', auth, (req, res) => { const u = req.user
   res.json({ id: u.id, username: u.username, first_name: u.first_name, last_name: u.last_name, role: u.role, must_change_password: u.must_change_password, totp_enabled: u.totp_enabled, idle_minutes: u.idle,
-    mfa_email: !!u.mfa_email, needs_2fa_setup: !u.must_change_password && adminish(u) && u.req2fa && !u.totp_enabled && !u.mfa_email, perms: [...req.perms],
+    mfa_email: !!u.mfa_email, needs_2fa_setup: !u.must_change_password && adminish(u) && u.req2fa && !u.totp_enabled && !u.mfa_email,
+    email_verify_required: !!u.email && u.email_verified === false && !!(process.env.SMTP_HOST || process.env.RESEND_API_KEY || process.env.SAAS_URL), email_masked: u.email ? maskEmail(u.email) : null, perms: [...req.perms],
     clinic: { name: u.clinic_name || '', slogan: u.clinic_slogan || '', logo: u.clinic_logo || '' } }) })
 // Profil personnel : chacun peut consulter son compte et modifier son numéro de téléphone.
 app.get('/api/profile', auth, (req, res) => { const u = req.user
@@ -274,6 +279,25 @@ app.post('/api/change-password', auth, wrap(async (req, res) => {
   await newSession(req, res, u); await audit(req, 'PASSWORD_CHANGED', 'users', u.id); res.json({ ok: true })
 }))
 
+// ── Vérification de l'adresse e-mail (comptes créés par un administrateur) ──
+// Envoi d'un code à usage unique à l'adresse du compte, puis confirmation. Endpoints en `auth`
+// seul : accessibles même quand le gate EMAIL_VERIFY_REQUIRED bloque le reste de l'application.
+app.post('/api/email/verify/start', auth, wrap(async (req, res) => {
+  const u = req.user
+  if (!u.email) return fail(res, 400, 'Aucune adresse e-mail associée à ce compte')
+  if (u.email_verified !== false) return res.json({ ok: true, already: true })
+  const r = await sendEmailCode(q, u, 'verify')
+  return r.sent ? res.json({ sent: true, to: r.to || maskEmail(u.email), recent: !!r.recent }) : fail(res, r.wait ? 429 : 503, r.reason)
+}))
+app.post('/api/email/verify/confirm', auth, wrap(async (req, res) => {
+  const u = req.user
+  if (u.email_verified !== false) return res.json({ ok: true })
+  if (!(await verifyCode(q, u, (req.body || {}).code, ['verify']))) return fail(res, 400, 'Code incorrect ou expiré')
+  await q('update users set email_verified=true where id=$1', [u.id])
+  await audit(req, 'EMAIL_VERIFIED', 'users', u.id)
+  res.json({ ok: true })
+}))
+
 // ── Utilisateurs ──
 const tmpPw = () => { for (;;) { const p = crypto.randomBytes(10).toString('base64url').replace(/[-_]/g, '') + 'aA7#'; if (!pwProblem(p)) return p } }   // conforme à la politique (12+ caractères, spécial)
 app.get('/api/users', need('manage_users'), wrap(async (req, res) => res.json((await q(
@@ -287,7 +311,8 @@ app.post('/api/users', need('manage_users'), wrap(async (req, res) => {
   const pp = payPlan(req.body); if (pp.err) return fail(res, 400, pp.err)
   const pw = tmpPw(), username = await makeUsername(fn, ln)
   try {
-    const { rows: [u] } = await q('insert into users(clinic_id,email,password_hash,first_name,last_name,role,job_title,created_by,username) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id',
+    // Compte créé par un administrateur → e-mail NON vérifié : l'utilisateur devra le confirmer à sa première connexion.
+    const { rows: [u] } = await q('insert into users(clinic_id,email,password_hash,first_name,last_name,role,job_title,created_by,username,email_verified) values($1,$2,$3,$4,$5,$6,$7,$8,$9,false) returning id',
       [req.user.clinic_id, email, await bcrypt.hash(pw, 12), fn, ln, role, clean(req.body.job_title), req.user.id, username])
     await q('insert into employees(clinic_id,user_id,first_name,last_name,job_title,base_salary,commission_pct,hire_date) values($1,$2,$3,$4,$5,$6,$7,current_date)', [req.user.clinic_id, u.id, fn, ln, clean(req.body.job_title) || (role === 'DENTIST' ? 'Médecin dentiste' : null), pp.base, pp.pct])
     await audit(req, 'USER_CREATED', 'users', u.id, { role, base_salary: pp.base, commission_pct: pp.pct }); if (role.startsWith('ADMIN')) await notify(req.user.clinic_id, 'admin_created', 'Administrateur créé', `${email} (${role}) par ${req.user.email}`)
