@@ -7,6 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { sendMail as smtpSend, platformSmtp } from '../clinic/backend/src/lib/mail.js'
+if (!process.env.MAIL_FROM && process.env.SMTP_FROM) process.env.MAIL_FROM = process.env.SMTP_FROM   // accepte SMTP_FROM comme alias
 const B = { name: 'Dental Assist', teal: '#0ea5a4', dark: '#0d1b2a', text: '#374151', muted: '#6b7280', border: '#e5e7eb', coral: '#ff5d4d' }
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 const env = k => process.env[k]

@@ -11,6 +11,7 @@ import { sign } from './license-sign.js'
 import { clientToken } from './auth.js'
 import { PLAN_DURATIONS } from '../shared/license.js'
 import { moncash } from './moncash.js'
+import { makeNowpayments } from './nowpayments.js'
 import { mail } from './mail.js'
 import { putObject, presignGet, r2Ready } from './r2.js'
 
@@ -20,6 +21,17 @@ const safe = p => { try { return Promise.resolve(p).catch(e => console.error('[m
 // MonCash injectable (tests)
 let MC = moncash
 export function _setMoncash(m) { MC = m }
+
+// NOWPayments injectable (tests) — construit paresseusement pour lire l'environnement après chargement.
+let NP = null
+const np = () => NP || (NP = makeNowpayments())
+export function _setNowpayments(m) { NP = m }
+// Prix crypto (devise fiat supportée par NOWPayments, ex. USD) : HTG n'étant pas accepté,
+// l'admin fixe un prix équivalent via NP_PRICE_1M / NP_PRICE_1Y (dans NP_PRICE_CURRENCY).
+export function npPrices() {
+  return { currency: (process.env.NP_PRICE_CURRENCY || 'usd').toLowerCase(), '1m': Number(process.env.NP_PRICE_1M) || 0, '1y': Number(process.env.NP_PRICE_1Y) || 0 }
+}
+export function nowpaymentsReady() { const p = npPrices(); return np().configured() && p['1m'] > 0 && p['1y'] > 0 }
 
 // Prix des formules (HTG) — configurables depuis la console (table saas.kv), repli env/défaut.
 let PRICE_CACHE = null
@@ -213,7 +225,8 @@ export async function accountMe(clinicId) {
   const payments = (await q('select id,method,plan,amount,currency,status,created_at from saas.payments where clinic_id=$1 order by created_at desc limit 20', [clinicId])).rows
   const hasTrial = (await q("select 1 from saas.subscriptions where clinic_id=$1 and plan='trial'", [clinicId])).rows.length > 0
   const adminProvisioned = (await q("select 1 from saas.events where clinic_id=$1 and type='admin_provisioned' limit 1", [clinicId])).rows.length > 0
-  return { clinic: publicClinic(c), subscription: sub ? { plan: sub.plan, period_end: sub.period_end, status: effectiveStatus(sub) } : null, prices: prices(), trial_used: hasTrial, admin_provisioned: adminProvisioned, licenses, payments }
+  const npp = npPrices()
+  return { clinic: publicClinic(c), subscription: sub ? { plan: sub.plan, period_end: sub.period_end, status: effectiveStatus(sub) } : null, prices: prices(), nowpayments: { enabled: nowpaymentsReady(), currency: npp.currency, '1m': npp['1m'], '1y': npp['1y'] }, trial_used: hasTrial, admin_provisioned: adminProvisioned, licenses, payments }
 }
 
 // Choix du plan. Essai = licence immédiate (gratuit). Payant = paiement d'abord.
@@ -749,6 +762,81 @@ export async function verifyMoncash(paymentId) {
   const r = await confirmPayment(pay.id, 'moncash')
   await event(pay.clinic_id, 'moncash_confirmed', { payment_id: pay.id, ref: pay.ref, transaction_id: txid, payer: p.payer, amount: p.cost })
   return { status: 'confirmed', ref: pay.ref, transaction_id: txid, subscription: r.subscription }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  NOWPayments (crypto). Montant calculé par le serveur ; confirmation par IPN signé.
+//  La CLÉ de licence n'est émise qu'après confirmation (openSubscriptionFromPayment).
+// ═══════════════════════════════════════════════════════════════════════════
+export async function initiateNowpayments({ clinic_id, plan }) {
+  if (!PLAN_DURATIONS[plan] || plan === 'trial' || plan === 'free') throw err(400, 'Formule invalide (1m ou 1y)')
+  const clinic = (await q('select * from saas.clinics where id=$1', [clinic_id])).rows[0]
+  if (!clinic) throw err(404, 'Clinique inconnue')
+  const npp = npPrices()
+  if (!(npp['1m'] > 0 && npp['1y'] > 0)) throw err(503, 'Le paiement par crypto n’est pas configuré (prix). Payez par MonCash ou virement.', 'NOWPAYMENTS_OFF')
+  const amount = npp[plan], htg = prices()
+  // Traçabilité : on conserve le montant de référence HTG en base + le prix crypto réel dans details.
+  const pay = (await q(`insert into saas.payments(clinic_id,method,plan,amount,currency,status)
+                        values ($1,'nowpayments',$2,$3,$4,'pending') returning *`, [clinic_id, plan, htg[plan], htg.currency])).rows[0]
+  const ref = refOf('NP', pay.id)
+  await q('update saas.payments set ref=$2, details=$3 where id=$1', [pay.id, ref, JSON.stringify({ np_amount: amount, np_currency: npp.currency })])
+  const appUrl = (process.env.PUBLIC_APP_URL || process.env.SAAS_URL || '').replace(/\/+$/, '')
+  const apiBase = (process.env.PUBLIC_API_URL || process.env.SAAS_URL || '').replace(/\/+$/, '').replace(/\/saas$/, '')   // le SaaS est monté sous /saas
+  let invoiceId, invoiceUrl
+  try {
+    ({ invoiceId, invoiceUrl } = await np().createInvoice({ amount, currency: npp.currency, orderId: pay.id,
+      description: `Abonnement ${plan} — ${clinic.name}`,
+      ipnUrl: process.env.NOWPAYMENTS_IPN_URL || (apiBase ? apiBase + '/saas/pay/nowpayments/ipn' : undefined),
+      successUrl: process.env.NOWPAYMENTS_RETURN_URL || (appUrl ? appUrl + '/#abonnement' : undefined),
+      cancelUrl: appUrl ? appUrl + '/#abonnement' : undefined }))
+  } catch (e) {
+    console.error('NOWPayments indisponible (initiation):', e.code || '', e.message)
+    await q("update saas.payments set status='failed', details=$2 where id=$1 and status='pending'", [pay.id, JSON.stringify({ error: String(e.message).slice(0, 500) })]).catch(() => {})
+    throw err(502, 'Le paiement par crypto est momentanément indisponible. Réessayez plus tard ou payez par MonCash / virement.', 'NOWPAYMENTS_UNAVAILABLE')
+  }
+  await q('update saas.payments set np_invoice_id=$2 where id=$1', [pay.id, invoiceId])
+  await event(clinic_id, 'nowpayments_initiated', { payment_id: pay.id, ref, amount, currency: npp.currency, plan })
+  return { payment_id: pay.id, ref, amount, currency: npp.currency, invoice_url: invoiceUrl }
+}
+
+// Webhook IPN : NOWPayments notifie l'état du paiement (signé HMAC-SHA512). Autorité de confirmation.
+export async function handleNowpaymentsIpn(payloadObj, signature) {
+  if (!np().verifyIpn(payloadObj, signature)) throw err(401, 'Signature IPN invalide', 'BAD_SIG')
+  const orderId = payloadObj.order_id, status = String(payloadObj.payment_status || '').toLowerCase()
+  const npPaymentId = payloadObj.payment_id != null ? String(payloadObj.payment_id) : null
+  const pay = (await q('select * from saas.payments where id=$1 and method=$2', [orderId, 'nowpayments'])).rows[0]
+  if (!pay) throw err(404, 'Paiement introuvable')
+  if (pay.status === 'confirmed') return { status: 'confirmed', already: true }
+  const expected = Number((pay.details && pay.details.np_amount) || payloadObj.price_amount || 0)
+  const priceOk = Number(payloadObj.price_amount || expected) >= expected - 0.01   // ne jamais faire confiance à un montant moindre
+  if (['finished', 'confirmed'].includes(status) && priceOk) {
+    if (npPaymentId) { const dup = (await q('select id from saas.payments where np_payment_id=$1 and id<>$2', [npPaymentId, pay.id])).rows[0]; if (dup) throw err(409, 'Transaction crypto déjà utilisée pour un autre paiement.', 'DUP_TX') }
+    await q('update saas.payments set np_payment_id=$2, payer=$3, paid_at=now(), details=$4 where id=$1', [pay.id, npPaymentId, payloadObj.payer_email || payloadObj.customer_email || null, JSON.stringify(payloadObj)])
+    const r = await confirmPayment(pay.id, 'nowpayments')
+    await event(pay.clinic_id, 'nowpayments_confirmed', { payment_id: pay.id, ref: pay.ref, np_payment_id: npPaymentId, status })
+    return { status: 'confirmed', ref: pay.ref, subscription: r.subscription }
+  }
+  if (['failed', 'expired', 'refunded'].includes(status)) {
+    await q("update saas.payments set status='failed', details=$2 where id=$1 and status='pending'", [pay.id, JSON.stringify(payloadObj)])
+    await event(pay.clinic_id, 'nowpayments_failed', { payment_id: pay.id, ref: pay.ref, status })
+    return { status: 'failed', ref: pay.ref }
+  }
+  await q('update saas.payments set details=$2 where id=$1 and status=\'pending\'', [pay.id, JSON.stringify(payloadObj)])
+  return { status: 'pending', ref: pay.ref, np_status: status }
+}
+
+// Vérification à la page de retour (repli si l'IPN n'est pas encore arrivé).
+export async function verifyNowpayments(paymentId) {
+  const pay = (await q('select * from saas.payments where id=$1', [paymentId])).rows[0]
+  if (!pay) throw err(404, 'Paiement introuvable')
+  if (pay.status === 'confirmed') return { status: 'confirmed', ref: pay.ref }
+  if (pay.status === 'failed') return { status: 'failed', ref: pay.ref }
+  if (pay.np_payment_id) {
+    try { const s = await np().getPaymentStatus(pay.np_payment_id); const st = String(s.payment_status || '').toLowerCase()
+      if (['finished', 'confirmed'].includes(st)) { const r = await confirmPayment(pay.id, 'nowpayments'); return { status: 'confirmed', ref: pay.ref, subscription: r.subscription } }
+      return { status: 'pending', ref: pay.ref, np_status: st } } catch {}
+  }
+  return { status: 'pending', ref: pay.ref }
 }
 
 // ─── Entretien quotidien : rappels d'expiration + blocage + rétention 90 j ───

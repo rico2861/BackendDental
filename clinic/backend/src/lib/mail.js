@@ -4,6 +4,9 @@ import net from 'net'
 import tls from 'tls'
 import crypto from 'crypto'
 
+// Alias : certains .env définissent SMTP_FROM au lieu de MAIL_FROM. On accepte les deux.
+if (!process.env.MAIL_FROM && process.env.SMTP_FROM) process.env.MAIL_FROM = process.env.SMTP_FROM
+
 const b64 = s => Buffer.from(String(s), 'utf8').toString('base64')
 const hdr = s => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`
 export function sendMail({ host, port = 587, user, pass, from, fromName, replyTo, to, subject, text, html, timeout = 15000 }) {

@@ -76,11 +76,21 @@ app.post('/api/account/plan', requireClient, wrap(async (req, res) => res.json(a
 app.post('/api/account/provision-admin', requireClient, wrap(async (req, res) => res.json(await core.provisionAdmin(req.client.cid, req.body || {}))))
 app.post('/api/account/pay/moncash', requireClient, wrap(async (req, res) => res.json(await core.initiateMoncash({ clinic_id: req.client.cid, plan: req.body?.plan }))))
 app.get('/api/account/pay/verify', requireClient, wrap(async (req, res) => res.json(await core.verifyMoncash(req.query.payment_id))))
+// NOWPayments (crypto) : initiation (montant calculé serveur) + vérification au retour.
+app.post('/api/account/pay/nowpayments', requireClient, wrap(async (req, res) => res.json(await core.initiateNowpayments({ clinic_id: req.client.cid, plan: req.body?.plan }))))
+app.get('/api/account/pay/nowpayments/verify', requireClient, wrap(async (req, res) => res.json(await core.verifyNowpayments(req.query.payment_id))))
 app.post('/api/account/pay/virement', requireClient, wrap(async (req, res) => res.json(await core.requestVirement(req.client.cid, req.body?.plan))))
 app.post('/api/account/pay/proof', requireClient, wrap(async (req, res) => res.json(await core.uploadProof(req.client.cid, req.body?.payment_id, req.body || {}))))
 app.get('/api/bank-accounts', wrap(async (req, res) => res.json(await core.listBankAccounts(true))))
 // Paiement MonCash : la clinique initie → on renvoie l'URL de redirection MonCash
 app.post('/api/pay/moncash', limiter, wrap(async (req, res) => res.json(await core.initiateMoncash(req.body || {}))))
+// Webhook IPN NOWPayments (crypto) : notification signée de l'état du paiement.
+// On répond toujours 200 pour éviter les re-tentatives en boucle ; la confirmation
+// réelle (émission de licence) n'a lieu que si la signature est valide ET le statut final.
+app.post('/pay/nowpayments/ipn', wrap(async (req, res) => {
+  try { const r = await core.handleNowpaymentsIpn(req.body || {}, req.headers['x-nowpayments-sig'] || req.headers['x-nowpayments-signature']); res.json({ ok: true, status: r.status }) }
+  catch (e) { console.error('IPN NOWPayments:', e.code || '', e.message); res.status(e.code === 'BAD_SIG' ? 401 : 200).json({ ok: false }) }
+}))
 // Page de retour : MonCash renvoie le client ici (orderId = id du paiement)
 app.get('/pay/retour', wrap(async (req, res) => {
   const orderId = req.query.orderId || req.query.pid
