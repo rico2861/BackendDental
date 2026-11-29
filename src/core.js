@@ -29,7 +29,12 @@ export function _setNowpayments(m) { NP = m }
 // Prix crypto (devise fiat supportée par NOWPayments, ex. USD) : HTG n'étant pas accepté,
 // l'admin fixe un prix équivalent via NP_PRICE_1M / NP_PRICE_1Y (dans NP_PRICE_CURRENCY).
 export function npPrices() {
-  return { currency: (process.env.NP_PRICE_CURRENCY || 'usd').toLowerCase(), '1m': Number(process.env.NP_PRICE_1M) || 0, '1y': Number(process.env.NP_PRICE_1Y) || 0 }
+  const c = PRICE_CACHE || {}   // console (saas.kv) prioritaire, puis variables d'environnement
+  return {
+    currency: (c.np_currency || process.env.NP_PRICE_CURRENCY || 'usd').toLowerCase(),
+    '1m': Number(c.np_1m) || Number(process.env.NP_PRICE_1M) || 0,
+    '1y': Number(c.np_1y) || Number(process.env.NP_PRICE_1Y) || 0
+  }
 }
 export function nowpaymentsReady() { const p = npPrices(); return np().configured() && p['1m'] > 0 && p['1y'] > 0 }
 
@@ -42,10 +47,21 @@ export function prices() {
   const c = PRICE_CACHE || {}
   const m = Number(c['1m']) || parseInt(process.env.PRICE_1M) || DEFAULT_1M
   const y = Number(c['1y']) || parseInt(process.env.PRICE_1Y) || DEFAULT_1Y
-  return { currency: c.currency || process.env.PRICE_CURRENCY || 'HTG', '1m': m, '1y': y, PRICE_1M: m, PRICE_1Y: y }
+  const np = npPrices()   // prix crypto (console puis env) exposés pour l'affichage/édition
+  return { currency: c.currency || process.env.PRICE_CURRENCY || 'HTG', '1m': m, '1y': y, PRICE_1M: m, PRICE_1Y: y, np_currency: np.currency, np_1m: np['1m'], np_1y: np['1y'] }
 }
-export async function setPrices({ m, y, currency } = {}) {
-  const v = { '1m': Math.max(0, Math.round(Number(m)) || 0) || DEFAULT_1M, '1y': Math.max(0, Math.round(Number(y)) || 0) || DEFAULT_1Y, currency: (currency || 'HTG').slice(0, 8) }
+// Met à jour les tarifs (HTG) ET/OU les prix crypto. Champs absents = inchangés (fusion).
+export async function setPrices({ m, y, currency, np_m, np_y, np_currency } = {}) {
+  const c = PRICE_CACHE || {}
+  const set = (v, fb) => (v !== undefined && v !== null && v !== '' ? v : fb)
+  const v = {
+    '1m': Math.max(0, Math.round(Number(set(m, c['1m']))) || 0) || DEFAULT_1M,
+    '1y': Math.max(0, Math.round(Number(set(y, c['1y']))) || 0) || DEFAULT_1Y,
+    currency: String(set(currency, c.currency) || 'HTG').slice(0, 8),
+    np_1m: Math.max(0, Number(set(np_m, c.np_1m)) || 0),       // prix crypto (décimales permises)
+    np_1y: Math.max(0, Number(set(np_y, c.np_1y)) || 0),
+    np_currency: String(set(np_currency, c.np_currency) || 'usd').toLowerCase().slice(0, 8)
+  }
   await q("insert into saas.kv(k,v,updated_at) values('prices',$1,now()) on conflict(k) do update set v=$1,updated_at=now()", [JSON.stringify(v)])
   PRICE_CACHE = v; return prices()
 }
