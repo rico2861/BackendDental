@@ -24,7 +24,7 @@ import path from 'path'
 
 const MAGIC = 'DL1'
 const GRACE_DEFAULT = 3            // jours de grâce après expiration (modifiable par licence)
-const PLAN_DAYS = { 'trial': 15, '1m': 30, '1y': 365 }   // 'trial' = essai gratuit 15 jours (toute nouvelle clinique)
+const PLAN_DAYS = { 'trial': 15, '1m': 30, '1y': 365, 'free': 365 }   // 'trial' = essai 15 j ; 'free' = plan gratuit octroyé par la console (durée réelle fixée à l'octroi)
 
 const b64u = buf => Buffer.from(buf).toString('base64url')
 const unb64u = str => Buffer.from(str, 'base64url')

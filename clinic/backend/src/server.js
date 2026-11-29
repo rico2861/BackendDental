@@ -109,12 +109,19 @@ async function subscriptionOk(clinicId) {
   if (c && c.until > Date.now()) return c.ok
   let ok = true
   try {
-    const cl = (await q('select license_key from clinics where id=$1', [clinicId])).rows[0]
-    if (cl && cl.license_key) {
-      ok = (await q("select 1 from saas.license_keys where key=$1 and status='active' and ends_at>now()", [cl.license_key])).rowCount > 0
-    } // clinique sans licence liée (cas limite) → on ne bloque pas
-  } catch { ok = true }   // en cas d'erreur de lecture, ne pas bloquer (éviter un faux positif)
-  SUB_CACHE.set(clinicId, { ok, until: Date.now() + 5 * 60 * 1000 })
+    // Accès autorisé UNIQUEMENT si la clinique possède une licence active et non expirée
+    // (essai, gratuite ou payante). On matche par clinique (license_cid) OU par clé stockée :
+    // ainsi un renouvellement ou un octroi (qui émet une NOUVELLE clé) rétablit l'accès,
+    // et une clinique sans aucune licence active est bloquée.
+    const cl = (await q('select license_cid, license_key from clinics where id=$1', [clinicId])).rows[0]
+    if (!cl) ok = false
+    else ok = (await q(
+      "select 1 from saas.license_keys where status='active' and ends_at>now() and (($1::text is not null and clinic_id=$1) or ($2::text is not null and key=$2)) limit 1",
+      [cl.license_cid || null, cl.license_key || null])).rowCount > 0
+  } catch { ok = true }   // erreur de lecture transitoire → ne pas bloquer (éviter un verrouillage massif sur incident DB)
+  // Les cliniques autorisées sont mises en cache 5 min ; les cliniques bloquées seulement 20 s,
+  // pour qu'un octroi (plan gratuit, renouvellement) prenne effet presque immédiatement.
+  SUB_CACHE.set(clinicId, { ok, until: Date.now() + (ok ? 5 * 60 * 1000 : 20 * 1000) })
   return ok
 }
 const need = (...ps) => [auth, async (req, res, next) => {

@@ -155,6 +155,7 @@ admin.delete('/admins/:id', requireOwner, wrap(async (req, res) => res.json(awai
 // Compte client (clinique) : réinitialiser le mot de passe + accès manuel immédiat
 admin.post('/clinics/:id/reset-password', wrap(async (req, res) => res.json(await core.resetClinicPassword(req.params.id, req.body?.password, req.admin.email))))
 admin.post('/clinics/:id/grant', wrap(async (req, res) => res.json(await core.grantAccess(req.params.id, req.body?.plan, req.admin.email))))
+admin.post('/clinics/:id/grant-free', requireOwner, wrap(async (req, res) => res.json(await core.grantFree(req.params.id, req.body || {}, req.admin.email))))
 app.use('/admin/api', admin)
 
 // ─── Frontend de la console (optionnel : absent si la console est hébergée à part)

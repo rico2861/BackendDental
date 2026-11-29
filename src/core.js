@@ -24,14 +24,16 @@ export function _setMoncash(m) { MC = m }
 // Prix des formules (HTG) — configurables depuis la console (table saas.kv), repli env/défaut.
 let PRICE_CACHE = null
 export async function loadPrices() { try { const r = await q("select v from saas.kv where k='prices'"); PRICE_CACHE = r.rows[0]?.v ? JSON.parse(r.rows[0].v) : null } catch { PRICE_CACHE = null } }
+// Tarifs commerciaux officiels par défaut (si la base saas.kv et les variables d'env sont vides).
+const DEFAULT_1M = 20000, DEFAULT_1Y = 200000
 export function prices() {
   const c = PRICE_CACHE || {}
-  const m = Number(c['1m']) || parseInt(process.env.PRICE_1M) || 1500
-  const y = Number(c['1y']) || parseInt(process.env.PRICE_1Y) || 15000
+  const m = Number(c['1m']) || parseInt(process.env.PRICE_1M) || DEFAULT_1M
+  const y = Number(c['1y']) || parseInt(process.env.PRICE_1Y) || DEFAULT_1Y
   return { currency: c.currency || process.env.PRICE_CURRENCY || 'HTG', '1m': m, '1y': y, PRICE_1M: m, PRICE_1Y: y }
 }
 export async function setPrices({ m, y, currency } = {}) {
-  const v = { '1m': Math.max(0, Math.round(Number(m)) || 0) || 1500, '1y': Math.max(0, Math.round(Number(y)) || 0) || 15000, currency: (currency || 'HTG').slice(0, 8) }
+  const v = { '1m': Math.max(0, Math.round(Number(m)) || 0) || DEFAULT_1M, '1y': Math.max(0, Math.round(Number(y)) || 0) || DEFAULT_1Y, currency: (currency || 'HTG').slice(0, 8) }
   await q("insert into saas.kv(k,v,updated_at) values('prices',$1,now()) on conflict(k) do update set v=$1,updated_at=now()", [JSON.stringify(v)])
   PRICE_CACHE = v; return prices()
 }
@@ -379,6 +381,26 @@ export async function grantAccess(clinicId, plan, byEmail) {
   safe(mail.licenseKey({ to: c.email, clinic: c.name, key, plan, startsAt: start, endsAt: end }))
   await event(clinicId, 'access_granted', { plan, by: byEmail, ends_at: end })
   return { license_key: key, plan, ends_at: end }
+}
+
+// Octroi d'un PLAN GRATUIT par la console (ex. partenaire, ONG, démonstration).
+// Motif OBLIGATOIRE (tracé), effet immédiat : licence gratuite active émise sur-le-champ.
+export async function grantFree(clinicId, { months = 12, reason } = {}, byEmail) {
+  const motif = String(reason || '').trim()
+  if (motif.length < 3) throw err(400, 'Un motif est obligatoire pour accorder un plan gratuit.')
+  const c = (await q('select * from saas.clinics where id=$1', [clinicId])).rows[0]
+  if (!c) throw err(404, 'Clinique inconnue')
+  const m = Math.min(120, Math.max(1, Math.round(Number(months) || 12)))
+  const cur = await latestSub(clinicId)
+  const start = cur && new Date(cur.period_end) > now() ? new Date(cur.period_end) : now()  // prolonge si encore actif
+  const end = addDays(start, m * 30)
+  const seats = cur ? cur.seats : 2
+  await q(`insert into saas.subscriptions(clinic_id,plan,seats,period_start,period_end,status) values ($1,'free',$2,$3,$4,'active')`, [clinicId, seats, start, end])
+  await q("update saas.clinics set status='active', data_retention_until=null, updated_at=now() where id=$1", [clinicId])
+  const key = await issueLicenseKey(clinicId, 'free', start, end, null)
+  safe(mail.licenseKey({ to: c.email, clinic: c.name, key, plan: 'free', startsAt: start, endsAt: end }))
+  await event(clinicId, 'free_granted', { by: byEmail, reason: motif, months: m, ends_at: end })
+  return { license_key: key, plan: 'free', months: m, ends_at: end, reason: motif }
 }
 
 // Vérifie automatiquement auprès de MonCash les paiements encore en attente.
