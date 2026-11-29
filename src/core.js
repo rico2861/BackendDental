@@ -707,7 +707,15 @@ export async function initiateMoncash({ clinic_id, plan }) {
   const pay = (await q(`insert into saas.payments(clinic_id,method,plan,amount,currency,status)
                         values ($1,'moncash',$2,$3,$4,'pending') returning *`, [clinic_id, plan, amount, pr.currency])).rows[0]
   await q('update saas.payments set ref=$2, moncash_order_id=$3 where id=$1', [pay.id, refOf('PAY', pay.id), String(pay.id)])
-  const { redirectUrl, paymentToken } = await MC.createPayment(amount, pay.id)
+  // MonCash peut être indisponible ou mal configuré (identifiants invalides, mode sandbox/live…).
+  // On ne laisse jamais l'erreur technique brute remonter au client : message clair + repli virement.
+  let redirectUrl, paymentToken
+  try { ({ redirectUrl, paymentToken } = await MC.createPayment(amount, pay.id)) }
+  catch (e) {
+    console.error('MonCash indisponible (initiation):', e.code || '', e.message)
+    await q("update saas.payments set status='failed', details=$2 where id=$1 and status='pending'", [pay.id, JSON.stringify({ error: String(e.message).slice(0, 500) })]).catch(() => {})
+    throw err(502, 'Le paiement MonCash est momentanément indisponible. Réessayez plus tard ou payez par virement bancaire.', 'MONCASH_UNAVAILABLE')
+  }
   await q('update saas.payments set reference=$2 where id=$1', [pay.id, paymentToken])
   await event(clinic_id, 'moncash_initiated', { payment_id: pay.id, ref: refOf('PAY', pay.id), amount, plan })
   return { payment_id: pay.id, ref: refOf('PAY', pay.id), amount, currency: pr.currency, redirectUrl }
