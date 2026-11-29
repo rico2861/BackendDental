@@ -13,6 +13,7 @@ import rateLimit from 'express-rate-limit'
 import { ensureSchema, dbKind, q } from './db.js'
 import { ensureAdmin, bootstrapAdmin, login, setCookie, clearCookie, requireAdmin, requireClient, requireOwner, revokeAllSessions, adminTokenFor } from './auth.js'
 import * as core from './core.js'
+import { runSaasBackup, listSaasBackups, restoreFromMirror, startSaasBackup, backupConfigured } from './saas-backup.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.SAAS_PORT || process.env.PORT) || 4000
@@ -152,6 +153,11 @@ admin.delete('/bank-accounts/:id', wrap(async (req, res) => res.json(await core.
 // Preuve de virement (URL signée temporaire)
 admin.get('/payments/:id/proof-url', wrap(async (req, res) => res.json(await core.proofUrl(req.params.id))))
 // Administrateurs (propriétaires uniquement)
+// Sauvegarde de la plateforme vers la base externe (propriétaire uniquement).
+admin.get('/platform-backup', requireOwner, wrap(async (req, res) => res.json({ configured: backupConfigured(), ...(backupConfigured() ? await listSaasBackups() : {}) })))
+admin.post('/platform-backup/run', requireOwner, wrap(async (req, res) => res.json(await runSaasBackup({ mode: req.body?.mode === 'full' ? 'full' : 'sequential', by: req.admin.email }))))
+admin.post('/platform-backup/restore', requireOwner, wrap(async (req, res) => res.json(await restoreFromMirror({ email: req.body?.email, by: req.admin.email }))))
+
 admin.get('/admins', requireOwner, wrap(async (req, res) => res.json(await core.listAdmins())))
 // Déconnecter TOUT LE MONDE (admins + espaces clients) — réservé au propriétaire ; l'auteur reste connecté.
 admin.post('/sessions/revoke-all', requireOwner, wrap(async (req, res) => { await revokeAllSessions(); setCookie(res, adminTokenFor(req.admin)); res.json({ ok: true }) }))
@@ -191,6 +197,8 @@ export async function init() {
   // MonCash : vérification automatique du statut des paiements en attente
   const mcPoll = () => core.autoVerifyMoncash().then(r => (r.confirmed || r.failed) && console.log('MonCash auto :', r)).catch(() => {})
   setInterval(mcPoll, 90000).unref?.()
+  // Sauvegarde automatique de la plateforme vers la base externe (si BACKUP_DB_URL configuré)
+  startSaasBackup()?.unref?.()
 }
 export async function start() { await init(); return app.listen(PORT, () => console.log('Console SaaS prête sur le port', PORT)) }
 
