@@ -27,7 +27,7 @@ export function header(doc, cl, title, sub) {
   // Logo de la clinique (PNG/JPEG en data URL) à gauche, si configuré dans « Mon profil ».
   let tx = 40
   if (cl.logo && /^data:image\/(png|jpe?g);base64,/i.test(cl.logo)) {
-    try { doc.image(Buffer.from(cl.logo.split(',')[1], 'base64'), 40, 20, { fit: [48, 48] }); tx = 98 } catch { tx = 40 }
+    try { doc.image(Buffer.from(cl.logo.split(',')[1], 'base64'), 40, 18, { fit: [66, 66], valign: 'center' }); tx = 118 } catch { tx = 40 }
   }
   const tw = doc.page.width - tx - 40
   doc.fillColor(INK).font('Helvetica-Bold').fontSize(19).text((cl.name || 'DENTAL').toUpperCase(), tx, 24, { width: tw })

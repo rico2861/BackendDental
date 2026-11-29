@@ -85,7 +85,7 @@ export default function (app, { q, pool, need, auth, audit, fail, wrap, clean })
     if (website && !/^https?:\/\//i.test(website)) website = 'https://' + website
     let logo = typeof b.logo === 'string' ? b.logo.trim() : ''
     if (logo && !/^data:image\/(png|jpe?g|webp|svg\+xml);base64,/i.test(logo) && !/^https?:\/\//i.test(logo)) return fail(res, 400, 'Logo : image PNG/JPG/WEBP/SVG ou URL')
-    if (logo.length > 400000) return fail(res, 400, 'Logo trop lourd (max ~280 Ko). Choisissez une image plus petite.')
+    if (logo.length > 4000000) return fail(res, 400, 'Logo trop lourd. Réessayez avec une image plus petite.')
     await q('update clinics set name=$2,address=$3,phone=$4,email=$5,website=$6,logo=$7,slogan=$8 where id=$1',
       [req.user.clinic_id, name, clean(b.address, 200) || null, clean(b.phone, 40) || null, email || null, website || null, logo || null, clean(b.slogan, 80) || null])
     await audit(req, 'CLINIC_SETTINGS', 'clinics', req.user.clinic_id, { name })

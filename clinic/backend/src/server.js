@@ -32,7 +32,7 @@ export const app = express()
 app.set('trust proxy', 1)
 // réseau local en HTTP : pas de redirection forcée vers HTTPS (sinon les autres postes n'affichent qu'une page blanche)
 // en ligne (HTTPS) : navigateur obligé de rester en HTTPS ; en local : HTTP autorisé pour les autres postes du réseau
-app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests: config.hosted ? [] : null } }, hsts: config.hosted ? { maxAge: 15552000, includeSubDomains: true } : false, crossOriginOpenerPolicy: false, originAgentCluster: false })); app.use(express.json({ limit: '100kb' })); app.use(cookieParser())
+app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests: config.hosted ? [] : null } }, hsts: config.hosted ? { maxAge: 15552000, includeSubDomains: true } : false, crossOriginOpenerPolicy: false, originAgentCluster: false })); app.use(express.json({ limit: '6mb' })); app.use(cookieParser())   // 6 Mo : accepte les logos de clinique et les restaurations de sauvegarde
 // données privées : aucune réponse de l'API ne doit être gardée par un cache (CDN de l'hébergeur, proxy, navigateur)
 app.use('/api', (req, res, next) => { res.setHeader('Cache-Control', 'no-store, private'); res.setHeader('CDN-Cache-Control', 'no-store'); next() })
 // Liveness ultra-léger pour empêcher la mise en veille de l'hébergeur (Render) : AUCUNE base de données,
