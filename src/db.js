@@ -49,6 +49,7 @@ export async function ensureSchema() {
   await i.exec("create unique index if not exists uq_pay_moncash_tx on saas.payments(moncash_transaction_id) where moncash_transaction_id is not null")
   await i.exec("create unique index if not exists uq_pay_np_payment on saas.payments(np_payment_id) where np_payment_id is not null")
   await i.exec("alter table saas.admins add column if not exists blocked boolean not null default false")
+  await i.exec("alter table saas.bank_accounts add column if not exists account_type text")
   // Amorçage sécurisé du 1er admin : code à usage unique haché, aucun mot de passe en environnement
   await i.exec("create table if not exists saas.bootstrap (id int primary key, token_hash text, created_at timestamptz default now())")
   // Réglages divers (clé/valeur) — ex. coupe-sessions global « sessions_valid_after »

@@ -175,6 +175,7 @@ create table if not exists bank_accounts (
   bank_name   text not null,                      -- ex. Unibank, Sogebank
   holder      text not null,                      -- titulaire du compte
   number      text not null,                      -- n° de compte
+  account_type text,                               -- ex. Courant, Épargne, Dollars
   currency    text not null default 'HTG',
   note        text,                               -- ex. « agence Pétion-Ville »
   active      boolean not null default true,

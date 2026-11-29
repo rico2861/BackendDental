@@ -269,15 +269,15 @@ export async function requestVirement(clinicId, plan) {
 export async function listBankAccounts(activeOnly = false) {
   return (await q(`select * from saas.bank_accounts ${activeOnly ? 'where active=true' : ''} order by created_at desc`)).rows
 }
-export async function addBankAccount({ bank_name, holder, number, currency = 'HTG', note }) {
+export async function addBankAccount({ bank_name, holder, number, account_type, currency = 'HTG', note }) {
   if (!bank_name || !holder || !number) throw err(400, 'Banque, titulaire et n° de compte requis')
-  const r = (await q(`insert into saas.bank_accounts(bank_name,holder,number,currency,note) values ($1,$2,$3,$4,$5) returning *`, [bank_name, holder, number, currency, note || null])).rows[0]
+  const r = (await q(`insert into saas.bank_accounts(bank_name,holder,number,account_type,currency,note) values ($1,$2,$3,$4,$5,$6) returning *`, [bank_name, holder, number, account_type || null, currency, note || null])).rows[0]
   await event(null, 'bank_account_added', { bank: bank_name })
   return r
 }
 export async function updateBankAccount(id, patch = {}) {
   const sets = [], vals = [id]
-  for (const [k, col] of [['bank_name', 'bank_name'], ['holder', 'holder'], ['number', 'number'], ['currency', 'currency'], ['note', 'note'], ['active', 'active']])
+  for (const [k, col] of [['bank_name', 'bank_name'], ['holder', 'holder'], ['number', 'number'], ['account_type', 'account_type'], ['currency', 'currency'], ['note', 'note'], ['active', 'active']])
     if (patch[k] !== undefined) { vals.push(patch[k]); sets.push(`${col}=$${vals.length}`) }
   if (sets.length) await q(`update saas.bank_accounts set ${sets.join(',')} where id=$1`, vals)
   return (await q('select * from saas.bank_accounts where id=$1', [id])).rows[0]
@@ -717,6 +717,9 @@ export async function initiateMoncash({ clinic_id, plan }) {
   const clinic = (await q('select * from saas.clinics where id=$1', [clinic_id])).rows[0]
   if (!clinic) throw err(404, 'Clinique inconnue')
   const pr = prices(), amount = pr[plan]
+  // Anti-doublon : on expire les tentatives MonCash encore « pending » de cette clinique/formule
+  // (clics répétés, retour arrière) avant d'en ouvrir une nouvelle → une seule tentative active en base.
+  await q("update saas.payments set status='expired' where clinic_id=$1 and method='moncash' and plan=$2 and status='pending'", [clinic_id, plan]).catch(() => {})
   const pay = (await q(`insert into saas.payments(clinic_id,method,plan,amount,currency,status)
                         values ($1,'moncash',$2,$3,$4,'pending') returning *`, [clinic_id, plan, amount, pr.currency])).rows[0]
   await q('update saas.payments set ref=$2, moncash_order_id=$3 where id=$1', [pay.id, refOf('PAY', pay.id), String(pay.id)])
