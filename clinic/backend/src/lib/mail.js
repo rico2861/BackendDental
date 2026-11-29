@@ -38,7 +38,10 @@ export const platformSmtp = () => {
   const host = process.env.SMTP_HOST; if (!host) return null
   const user = process.env.SMTP_USER || '', pass = process.env.SMTP_PASS || ''
   if (!user || !pass) return null
-  const from = (process.env.MAIL_FROM && (process.env.MAIL_FROM.match(/<([^>]+)>/)?.[1] || process.env.MAIL_FROM.trim())) || user
+  // Expéditeur de l'enveloppe SMTP : on privilégie SMTP_FROM (ex. Gmail), car un serveur
+  // comme Gmail n'accepte d'envoyer qu'au nom du compte authentifié. Repli : MAIL_FROM, puis l'utilisateur.
+  const src = process.env.SMTP_FROM || process.env.MAIL_FROM
+  const from = (src && (src.match(/<([^>]+)>/)?.[1] || src.trim())) || user
   return { host, port: Number(process.env.SMTP_PORT) || 465, user, pass, from }
 }
 const smtpReady = () => !!platformSmtp()

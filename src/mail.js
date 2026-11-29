@@ -28,18 +28,18 @@ export function _setFetch(f) { fetchImpl = f }
 async function send(to, subject, html, as = 'client') {
   if (!to) return { skipped: 'no_to' }
   const rt = env('MAIL_REPLY_TO') || env('MAIL_SUPPORT')
-  // 1) Resend si une clé est présente
+  // 1) SMTP plateforme (ex. Gmail) EN PRIORITÉ si configuré — « tout en Gmail ».
+  const ps = platformSmtp()
+  if (ps) { try { await smtpSend({ ...ps, fromName: 'Dental Assist', replyTo: rt, to, subject, html }); return { ok: true, via: 'smtp' } } catch (e) { console.error('[mail] SMTP échec, repli Resend', e.message) } }
+  // 2) Resend en REPLI automatique (ou si aucun SMTP) — protège si Gmail atteint sa limite quotidienne.
   if (env('RESEND_API_KEY')) {
     try {
       const payload = { from: FROM()[as], to, subject, html }; if (rt) payload.reply_to = rt
       const r = await fetchImpl('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env('RESEND_API_KEY')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-      if (r.ok) return { ok: true }
-      const t = await r.text().catch(() => ''); console.error('[mail] Resend échec', r.status, t)   // on tente le SMTP ensuite
+      if (r.ok) return { ok: true, via: 'resend' }
+      const t = await r.text().catch(() => ''); console.error('[mail] Resend échec', r.status, t)
     } catch (e) { console.error('[mail] Resend erreur', e.message) }
   }
-  // 2) SMTP plateforme (Hostinger…) — fiable même si Resend est absent/invalide
-  const ps = platformSmtp()
-  if (ps) { try { await smtpSend({ ...ps, fromName: 'Dental Assist', replyTo: rt, to, subject, html }); return { ok: true } } catch (e) { console.error('[mail] SMTP échec', e.message); return { ok: false } } }
   console.log(`[mail] (non configuré) → ${to} : ${subject}`); return { skipped: true }
 }
 
