@@ -90,7 +90,7 @@ const adminish = u => u.role === 'OWNER' || u.role.startsWith('ADMIN')
 const auth = wrap(async (req, res, next) => {
   let d; try { d = jwt.verify(req.cookies.dl || '', SECRET) } catch { return fail(res, 401, 'Non connecté') }
   if (d.p || !d.sid) return fail(res, 401, 'Non connecté')
-  const u = (await q('select u.*,c.inactivity_logout_minutes idle,c.require_2fa req2fa from users u join clinics c on c.id=u.clinic_id where u.id=$1', [d.id])).rows[0]
+  const u = (await q('select u.*,c.inactivity_logout_minutes idle,c.require_2fa req2fa,c.name clinic_name,c.slogan clinic_slogan,c.logo clinic_logo from users u join clinics c on c.id=u.clinic_id where u.id=$1', [d.id])).rows[0]
   if (!u || u.status !== 'active' || u.token_version !== d.tv) return fail(res, 401, 'Session révoquée')
   if (u.is_emergency && !(u.emergency_until > new Date())) return fail(res, 401, 'Compte de secours expiré : réactivation en console uniquement')
   const s = (await q("select id,(now()-last_seen > ($2::int*interval '1 minute')) idle_out from user_sessions where id=$1 and user_id=$3 and revoked_at is null", [d.sid, u.idle, u.id])).rows[0]
@@ -257,7 +257,8 @@ app.post('/api/login/owner/resend', loginLimiter, wrap(async (req, res) => {
 app.post('/api/logout', wrap(async (req, res) => { try { const d = jwt.verify(req.cookies.dl || '', SECRET); if (d.sid) await q('update user_sessions set revoked_at=now() where id=$1', [d.sid]) } catch {} res.clearCookie('dl'); res.json({ ok: true }) }))
 app.get('/api/me', auth, (req, res) => { const u = req.user
   res.json({ id: u.id, username: u.username, first_name: u.first_name, last_name: u.last_name, role: u.role, must_change_password: u.must_change_password, totp_enabled: u.totp_enabled, idle_minutes: u.idle,
-    mfa_email: !!u.mfa_email, needs_2fa_setup: !u.must_change_password && adminish(u) && u.req2fa && !u.totp_enabled && !u.mfa_email, perms: [...req.perms] }) })
+    mfa_email: !!u.mfa_email, needs_2fa_setup: !u.must_change_password && adminish(u) && u.req2fa && !u.totp_enabled && !u.mfa_email, perms: [...req.perms],
+    clinic: { name: u.clinic_name || '', slogan: u.clinic_slogan || '', logo: u.clinic_logo || '' } }) })
 // Profil personnel : chacun peut consulter son compte et modifier son numéro de téléphone.
 app.get('/api/profile', auth, (req, res) => { const u = req.user
   res.json({ username: u.username, first_name: u.first_name, last_name: u.last_name, email: u.email, phone: u.phone || '', role: u.role, job_title: u.job_title, created_at: u.created_at, last_login_at: u.last_login_at, totp_enabled: u.totp_enabled, admin: adminish(u) }) })

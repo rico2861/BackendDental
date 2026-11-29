@@ -73,8 +73,8 @@ export default function (app, { q, pool, need, auth, audit, fail, wrap, clean })
     try { await sendMail({ ...cfg, to: req.user.email, subject: 'Test DENTAL : envoi des e-mails opérationnel', text: "Ce message confirme que DENTAL peut envoyer les codes de connexion par e-mail." }); res.json({ ok: true, to: req.user.email }) } catch (e) { fail(res, 502, e.message) } }))
   // ── identité / personnalisation de la clinique (nom, logo, coordonnées) — reprise sur documents et e-mails ──
   app.get('/api/settings/clinic', need(), wrap(async (req, res) => {
-    const c = (await q('select name,address,phone,email,website,logo from clinics where id=$1', [req.user.clinic_id])).rows[0] || {}
-    res.json({ name: c.name || '', address: c.address || '', phone: c.phone || '', email: c.email || '', website: c.website || '', logo: c.logo || '' }) }))
+    const c = (await q('select name,slogan,address,phone,email,website,logo from clinics where id=$1', [req.user.clinic_id])).rows[0] || {}
+    res.json({ name: c.name || '', slogan: c.slogan || '', address: c.address || '', phone: c.phone || '', email: c.email || '', website: c.website || '', logo: c.logo || '' }) }))
   app.put('/api/settings/clinic', need(), wrap(async (req, res) => {
     if (req.user.role !== 'OWNER') return fail(res, 403, 'Réservé au propriétaire')
     const b = req.body || {}
@@ -86,8 +86,8 @@ export default function (app, { q, pool, need, auth, audit, fail, wrap, clean })
     let logo = typeof b.logo === 'string' ? b.logo.trim() : ''
     if (logo && !/^data:image\/(png|jpe?g|webp|svg\+xml);base64,/i.test(logo) && !/^https?:\/\//i.test(logo)) return fail(res, 400, 'Logo : image PNG/JPG/WEBP/SVG ou URL')
     if (logo.length > 400000) return fail(res, 400, 'Logo trop lourd (max ~280 Ko). Choisissez une image plus petite.')
-    await q('update clinics set name=$2,address=$3,phone=$4,email=$5,website=$6,logo=$7 where id=$1',
-      [req.user.clinic_id, name, clean(b.address, 200) || null, clean(b.phone, 40) || null, email || null, website || null, logo || null])
+    await q('update clinics set name=$2,address=$3,phone=$4,email=$5,website=$6,logo=$7,slogan=$8 where id=$1',
+      [req.user.clinic_id, name, clean(b.address, 200) || null, clean(b.phone, 40) || null, email || null, website || null, logo || null, clean(b.slogan, 80) || null])
     await audit(req, 'CLINIC_SETTINGS', 'clinics', req.user.clinic_id, { name })
     res.json({ ok: true }) }))
   // ── double authentification par e-mail ──
