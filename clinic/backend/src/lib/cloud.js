@@ -42,7 +42,7 @@ const env = () => ({ url: process.env.SUPABASE_DB_URL || '', enabled: (process.e
 export const cloudState = () => ({ online: null, last_check: null, last_sync: null, last_error: null, hint: null, uploading: null, via: null, tables: null, rows_sent: null, ...readJson(STATE(), {}) })
 const setState = p => writeJson(STATE(), { ...cloudState(), ...p })
 export const configured = () => !!env().url
-export const publicCloud = () => { const e = env(); let host = ''; try { host = new URL(e.url).hostname } catch {} return { configured: !!e.url, enabled: e.enabled, host, keep: e.keep, fresh_hours: e.fresh_hours, schema: S(), web: httpsConfigured(), source: '.env (SUPABASE_DB_URL)' } }
+export const publicCloud = () => { const e = env(); let host = ''; try { host = new URL(e.url).hostname } catch {} const el = backupEligible(); return { configured: !!e.url, enabled: e.enabled, host, keep: e.keep, fresh_hours: e.fresh_hours, schema: S(), web: httpsConfigured(), source: '.env (SUPABASE_DB_URL)', eligible: el.ok, eligible_reason: el.reason || null } }
 
 // ── connexion : directe, puis poolers Supabase (IPv4) ; l'adresse qui fonctionne est retenue ──
 const REGIONS = ['us-west-2', 'us-east-1', 'us-east-2', 'us-west-1', 'ca-central-1', 'sa-east-1', 'eu-west-1', 'eu-west-2', 'eu-west-3', 'eu-central-1', 'eu-central-2', 'eu-north-1', 'ap-south-1', 'ap-southeast-1', 'ap-southeast-2', 'ap-northeast-1', 'ap-northeast-2']
@@ -239,8 +239,20 @@ export async function checkOnline() { if (!configured()) return { online: false,
 let running = null
 let pulling = false
 export function syncNow(opts = {}) { if (pulling) return Promise.resolve({ skipped: 'récupération depuis Supabase en cours' }); if (running) return running; running = doSync(opts).finally(() => { running = null; setState({ uploading: null }) }); return running }
+// Éligibilité à la copie en ligne : réservée aux ABONNEMENTS PAYANTS ACTIFS.
+// Essai gratuit / plan gratuit → données conservées en LOCAL uniquement (jamais envoyées à la base externe).
+// Abonnement terminé et non renouvelé (bloqué) → la copie s'arrête.
+export function backupEligible() {
+  let s; try { s = licenseStatus() } catch { return { ok: false, reason: 'licence indisponible' } }
+  if (s.blocked) return { ok: false, reason: 'abonnement inactif ou expiré : copie en ligne arrêtée (renouvelez pour la réactiver)' }
+  if (s.trial || s.plan === 'trial') return { ok: false, reason: 'essai gratuit : copie en ligne réservée aux abonnements payants' }
+  if (s.plan === 'free') return { ok: false, reason: 'plan gratuit : vos données restent en local uniquement' }
+  if (s.plan !== '1m' && s.plan !== '1y') return { ok: false, reason: 'plan non éligible à la copie en ligne' }
+  return { ok: true, plan: s.plan }
+}
 async function doSync() {
   const e = env(); if (!e.url || !e.enabled) return { skipped: 'non configuré (SUPABASE_DB_URL absent de .env) ou désactivé (SUPABASE_SYNC=off)' }
+  const g = backupEligible(); if (!g.ok) return { skipped: g.reason }
   let r = null; const wasOnline = cloudState().online
   if (webFirst()) { const w = await doSyncWeb(e, wasOnline, null); if (!w.offline && !w.error?.includes('injoignable')) return w
     notePgTryReset() }   // la voie web ne répond pas : retour immédiat à PostgreSQL ci-dessous
