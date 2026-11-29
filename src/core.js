@@ -222,7 +222,7 @@ export async function accountMe(clinicId) {
   if (!c) throw err(404, 'Compte introuvable')
   const sub = await latestSub(clinicId)
   const licenses = (await q('select key,plan,starts_at,ends_at,status,created_at from saas.license_keys where clinic_id=$1 order by created_at desc', [clinicId])).rows
-  const payments = (await q('select id,method,plan,amount,currency,status,created_at from saas.payments where clinic_id=$1 order by created_at desc limit 20', [clinicId])).rows
+  const payments = (await q('select id,ref,method,plan,amount,currency,status,created_at,paid_at from saas.payments where clinic_id=$1 order by created_at desc limit 50', [clinicId])).rows
   const hasTrial = (await q("select 1 from saas.subscriptions where clinic_id=$1 and plan='trial'", [clinicId])).rows.length > 0
   const adminProvisioned = (await q("select 1 from saas.events where clinic_id=$1 and type='admin_provisioned' limit 1", [clinicId])).rows.length > 0
   const npp = npPrices()
