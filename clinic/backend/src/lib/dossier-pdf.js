@@ -24,8 +24,15 @@ export function makePdf(res, name, build, { footer = '', landscape = false } = {
 // ── Aides génériques (utilisées aussi par les exports de rapports) ──
 export function header(doc, cl, title, sub) {
   doc.rect(0, 0, doc.page.width, 6).fill(BLUE)
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(19).text((cl.name || 'DENTAL').toUpperCase(), 40, 24, { width: W(doc) })
-  doc.font('Helvetica').fontSize(8.5).fillColor(GREY).text([cl.address, cl.phone && 'Tél : ' + cl.phone].filter(Boolean).join('   ·   '), 40, doc.y + 1, { width: W(doc) })
+  // Logo de la clinique (PNG/JPEG en data URL) à gauche, si configuré dans « Mon profil ».
+  let tx = 40
+  if (cl.logo && /^data:image\/(png|jpe?g);base64,/i.test(cl.logo)) {
+    try { doc.image(Buffer.from(cl.logo.split(',')[1], 'base64'), 40, 20, { fit: [48, 48] }); tx = 98 } catch { tx = 40 }
+  }
+  const tw = doc.page.width - tx - 40
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(19).text((cl.name || 'DENTAL').toUpperCase(), tx, 24, { width: tw })
+  if (cl.slogan) doc.font('Helvetica-Oblique').fontSize(9).fillColor(BLUE).text(cl.slogan, tx, doc.y + 1, { width: tw })
+  doc.font('Helvetica').fontSize(8.5).fillColor(GREY).text([cl.address, cl.phone && 'Tél : ' + cl.phone].filter(Boolean).join('   ·   '), tx, doc.y + 1, { width: tw })
   const y = doc.y + 6; doc.moveTo(40, y).lineTo(40 + W(doc), y).lineWidth(1.4).strokeColor(BLUE).stroke()
   doc.fillColor(INK).font('Helvetica-Bold').fontSize(14).text(title, 40, y + 10, { width: W(doc) })
   if (sub) doc.font('Helvetica').fontSize(9).fillColor(GREY).text(sub, 40, doc.y + 1, { width: W(doc) })
