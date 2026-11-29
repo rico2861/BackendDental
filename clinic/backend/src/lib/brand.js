@@ -17,14 +17,17 @@ export async function clinicBrand(q, clinicId) {
 }
 
 // Gabarit HTML de marque : en-tête (logo/nom), contenu, pied avec coordonnées.
-export function brandedEmail(brand, { heading, bodyHtml, accent = '#107a6d' }) {
+export function brandedEmail(brand, { heading, bodyHtml, accent = '#107a6d', preheader } = {}) {
   const b = brand || {}
+  // Texte d'aperçu (invisible) affiché par la boîte de réception avant ouverture — pro et anti-spam.
+  const pre = preheader || heading || ''
+  const preHtml = pre ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(pre)}</div>` : ''
   const logo = b.logo
     ? `<img src="${esc(b.logo)}" alt="${esc(b.name)}" style="max-height:46px;max-width:180px;display:block;margin:0 auto 6px">`
     : `<div style="width:44px;height:44px;border-radius:12px;background:${accent};color:#fff;font:700 22px Georgia,serif;line-height:44px;text-align:center;margin:0 auto 8px">${esc((b.name || 'D')[0])}</div>`
   const contact = [b.phone, b.email, b.address].filter(Boolean).map(esc).join(' · ')
   return `<div style="background:#eef3f1;padding:28px 12px;font-family:Arial,Helvetica,sans-serif">
-    <div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #d4e2dd;border-radius:16px;overflow:hidden">
+    ${preHtml}<div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #d4e2dd;border-radius:16px;overflow:hidden">
       <div style="padding:22px 28px 10px;text-align:center;border-bottom:1px solid #eef4f2">
         ${logo}<div style="font-weight:700;font-size:17px;color:#0f2e2a">${esc(b.name)}</div>
       </div>

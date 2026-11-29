@@ -100,7 +100,7 @@ export function paymentConfirmed({ to, clinic, plan, amount, currency = 'HTG', p
   const body = `${hero('✅', '#f0fdf4', 'Paiement confirmé', 'Votre abonnement est actif')}
     ${greet(clinic)}
     ${para('Merci ! Nous avons bien reçu votre paiement. Votre abonnement est prolongé.')}
-    ${kv([['Formule', planL], ['Montant', `${new Intl.NumberFormat('fr-FR').format(amount)} ${currency}`], ['Méthode', method === 'moncash' ? 'MonCash' : 'Virement'], ['Valable jusqu’au', fdate(periodEnd)]])}
+    ${kv([['Formule', planL], ['Montant', `${new Intl.NumberFormat('fr-FR').format(amount)} ${currency}`], ['Méthode', { moncash: 'MonCash', nowpayments: 'Crypto (NOWPayments)', virement: 'Virement bancaire', free: 'Offert' }[method] || 'Virement'], ['Valable jusqu’au', fdate(periodEnd)]])}
     ${alertBox('La prolongation s’applique automatiquement à vos postes dès leur prochaine connexion à Internet.', 'success')}
     <p style="margin:0;color:${B.muted};font-size:12.5px;text-align:center">Un reçu officiel peut vous être fourni sur demande à <a href="mailto:${SUPPORT()}">${SUPPORT()}</a></p>`
   return send(to, `Paiement confirmé — abonnement ${planL} (DENTAL)`, layout(`Paiement reçu. Abonnement valable jusqu'au ${fdate(periodEnd)}.`, body), 'client')

@@ -1,4 +1,5 @@
 import { payPlan, payProblem, lockedDoctor } from '../lib/billing-core.js'
+import { sendBrandedMail, esc as emesc } from '../lib/brand.js'
 import { pipe, invoicePdf, receiptPdf, receiptThermalPdf, payslipPdf } from '../lib/pdf.js'
 import { makePdf, header as pdfHeader, table as pdfTable, num as pdfNum, fd as pdfFd } from '../lib/dossier-pdf.js'
 const NUM = /^\d{1,10}(\.\d{1,4})?$/, c100 = v => Math.round(Number(v) * 100)
@@ -90,7 +91,28 @@ export default function (app, { pool, q, need, audit, fail, wrap, clean }) {
         [req.user.clinic_id, inv.id, rn, a / 100, cur, rate, applied / 100, htg / 100, clean(method, 30), key, req.user.id, clean(req.body.reference, 80)])).rows[0]
       await c.query("select cash_post_m($1,$2,'in',$3,$4,$5,'payment',$6,$7,$8)", [req.user.clinic_id, cur, a / 100, rn, 'Paiement ' + inv.number, pr.id, req.user.id, clean(method, 30)]); return pr })
     if (out.err) return fail(res, ...out.err)
-    if (!out.duplicate) await audit(req, 'PAYMENT_RECORDED', 'payments', out.id, { receipt: out.receipt_number }); res.json(out) }))
+    if (!out.duplicate) {
+      await audit(req, 'PAYMENT_RECORDED', 'payments', out.id, { receipt: out.receipt_number })
+      // Reçu par e-mail au patient (si adresse valide) — asynchrone, ne bloque jamais la réponse.
+      q(`select p.email, p.first_name, p.last_name, i.number inv_no, i.currency inv_cur, i.total::float8 total,
+                coalesce((select sum(applied_amount) from payments y where y.invoice_id=i.id and y.voided_at is null),0)::float8 paid
+         from invoices i join patients p on p.id=i.patient_id where i.id=$1`, [req.params.id]).then(r => {
+        const pt = r.rows[0]; if (!pt || !pt.email) return
+        const fmt = n => Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+        const solde = Math.max(0, Number(pt.total) - Number(pt.paid))
+        const bodyHtml = `<p>Bonjour ${emesc(pt.first_name || '')},</p>
+          <p>Nous vous confirmons la réception de votre paiement. Merci de votre confiance.</p>
+          <table role="presentation" style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px">
+            <tr><td style="padding:8px 0;color:#5d6f6a">Reçu n°</td><td style="padding:8px 0;text-align:right;font-weight:700">${emesc(out.receipt_number)}</td></tr>
+            <tr><td style="padding:8px 0;color:#5d6f6a;border-top:1px solid #eef4f2">Facture</td><td style="padding:8px 0;text-align:right;border-top:1px solid #eef4f2">${emesc(pt.inv_no)}</td></tr>
+            <tr><td style="padding:8px 0;color:#5d6f6a;border-top:1px solid #eef4f2">Montant réglé</td><td style="padding:8px 0;text-align:right;font-weight:700;color:#107a6d;border-top:1px solid #eef4f2">${fmt(amount)} ${emesc(cur)}</td></tr>
+            <tr><td style="padding:8px 0;color:#5d6f6a;border-top:1px solid #eef4f2">Solde restant</td><td style="padding:8px 0;text-align:right;border-top:1px solid #eef4f2">${fmt(solde)} ${emesc(pt.inv_cur || cur)}</td></tr>
+          </table>
+          <p style="color:#5d6f6a;font-size:13px">Ce message vous est adressé par votre cabinet. Pour toute question sur votre facture, répondez simplement à cet e-mail.</p>`
+        sendBrandedMail(q, req.user.clinic_id, { to: pt.email, subject: `Reçu de paiement ${out.receipt_number}`, heading: 'Reçu de paiement', bodyHtml }).catch(() => {})
+      }).catch(() => {})
+    }
+    res.json(out) }))
 
   app.post('/api/payments/:id/void', need('manage_finances'), wrap(async (req, res) => {
     const reason = clean(req.body.reason, 200); if (!reason) return fail(res, 400, 'Motif requis')
