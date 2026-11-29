@@ -5,9 +5,10 @@ process.env.SAAS_DB_DIR = 'memory://np'
 process.env.NODE_ENV = 'test'
 process.env.NOWPAYMENTS_API_KEY = 'test-key'
 process.env.NOWPAYMENTS_IPN_SECRET = 'ipn-secret-123'
-process.env.NP_PRICE_CURRENCY = 'usd'
-process.env.NP_PRICE_1M = '20'
-process.env.NP_PRICE_1Y = '200'
+// Prix crypto DÉRIVÉS des tarifs HTG au taux USD : 2700/135=20 et 27000/135=200.
+process.env.PRICE_1M = '2700'
+process.env.PRICE_1Y = '27000'
+process.env.USD_HTG_RATE = '135'
 
 import crypto from 'crypto'
 import { ensureSchema, q } from '../src/db.js'
@@ -29,14 +30,14 @@ const sign = obj => crypto.createHmac('sha512', 'ipn-secret-123').update(np._sor
 
 console.log('\n1) Configuration')
 ok('nowpaymentsReady() = true', core.nowpaymentsReady() === true)
-ok('npPrices() lit NP_PRICE_*', core.npPrices()['1y'] === 200 && core.npPrices().currency === 'usd')
+ok('npPrices() dérive du taux (27000/135=200)', core.npPrices()['1y'] === 200 && core.npPrices().currency === 'usd')
 
 console.log('\n2) Initiation (montant calculé serveur)')
 await ensureSchema()
 const clinic = await core.createClinic({ name: 'Cab Crypto', email: 'cr@x.ht', seats: 1 })
 const init = await core.initiateNowpayments({ clinic_id: clinic.id, plan: '1y' })
 ok('URL de facture renvoyée', /invoice|nowpayments/.test(init.invoice_url))
-ok('montant crypto = NP_PRICE_1Y (200 usd)', init.amount === 200 && init.currency === 'usd')
+ok('montant crypto = 1 an converti (200 usd)', init.amount === 200 && init.currency === 'usd')
 const prow = () => q('select * from saas.payments where id=$1', [init.payment_id]).then(r => r.rows[0])
 ok('paiement enregistré en pending (méthode nowpayments)', (await prow()).status === 'pending' && (await prow()).method === 'nowpayments')
 
@@ -75,8 +76,8 @@ try { await core.handleNowpaymentsIpn(dup, sign(dup)) } catch (e) { dupErr = e }
 ok('transaction crypto déjà utilisée → DUP_TX', dupErr && dupErr.code === 'DUP_TX', dupErr ? dupErr.code : 'aucune erreur')
 
 console.log('\n8) Crypto non configuré (prix absents) → initiation propre')
-delete process.env.NP_PRICE_1M; delete process.env.NP_PRICE_1Y
-ok('nowpaymentsReady() = false sans prix', core.nowpaymentsReady() === false)
+await core.setPrices({ usd_rate: 0 })   // taux 0 → crypto désactivé
+ok('nowpaymentsReady() = false si taux 0', core.nowpaymentsReady() === false)
 let offErr = null
 try { await core.initiateNowpayments({ clinic_id: clinic.id, plan: '1y' }) } catch (e) { offErr = e }
 ok('initiation refusée proprement (NOWPAYMENTS_OFF)', offErr && offErr.code === 'NOWPAYMENTS_OFF')
