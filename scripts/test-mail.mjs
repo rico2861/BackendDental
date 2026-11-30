@@ -33,8 +33,9 @@ ok('alerte équipe envoyée', sent.some(m => /\[DENTAL\]/.test(m.subject)))
 console.log('\n2) Paiement confirmé → reçu par e-mail')
 const pay = await core.createPayment({ clinic_id: c.id, method: 'virement', plan: '1y', amount: 15000, currency: 'HTG', reference: 'VIR1' })
 await core.confirmPayment(pay.id, 'admin@dl.ht'); await sleep(30)
-const receipt = lastTo('soleil@x.ht')
-ok('e-mail de paiement envoyé', /Paiement confirmé/.test(receipt.subject))
+// confirmPayment envoie « Paiement confirmé » PUIS « clé de licence » : on cible le bon e-mail.
+const receipt = [...sent].reverse().find(m => m.to === 'soleil@x.ht' && /Paiement confirmé/.test(m.subject || ''))
+ok('e-mail de paiement envoyé', !!receipt)
 ok('montant présent', /15[\s  ]?000/.test(receipt.html))
 ok('formule 1 an', /1 an/.test(receipt.html))
 
