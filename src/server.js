@@ -13,6 +13,7 @@ import rateLimit from 'express-rate-limit'
 import { ensureSchema, dbKind, q } from './db.js'
 import { ensureAdmin, bootstrapAdmin, login, setCookie, clearCookie, requireAdmin, requireClient, requireOwner, revokeAllSessions, adminTokenFor } from './auth.js'
 import * as core from './core.js'
+import { mail } from './mail.js'
 import { runSaasBackup, listSaasBackups, restoreFromMirror, startSaasBackup, backupConfigured } from './saas-backup.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -147,6 +148,8 @@ admin.post('/licenses/:lid/revoke', wrap(async (req, res) => res.json(await core
 admin.get('/payments', wrap(async (req, res) => res.json(await core.listPayments(req.query.status))))
 admin.get('/backups', wrap(async (req, res) => res.json(await core.listBackups())))
 admin.get('/events', wrap(async (req, res) => res.json(await core.listEvents(req.query.limit))))
+// Diagnostic e-mail (admin) : pourquoi un e-mail n'arrive pas. { to } déclenche un envoi de test réel.
+admin.post('/mail/diagnose', wrap(async (req, res) => res.json(await mail.diagnose({ to: req.body?.to }))))
 // Comptes bancaires (affichés aux clients pour le virement)
 admin.get('/bank-accounts', wrap(async (req, res) => res.json(await core.listBankAccounts())))
 admin.post('/bank-accounts', wrap(async (req, res) => res.json(await core.addBankAccount(req.body || {}))))

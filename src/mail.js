@@ -196,4 +196,35 @@ export async function sendRaw({ to, subject, html, text }) {
   return send(to, subject, html || esc(text || '').replace(/\n/g, '<br>'), 'client')
 }
 
-export const mail = { welcomeTrial, paymentConfirmed, expiringSoon, blocked, teamAlert, sendRaw, codeReminder, licenseKey, otpCode, accountWelcome, passwordReset }
+// Diagnostic d'envoi (admin) : dit, en production, POURQUOI un e-mail n'arrive pas.
+// Ne révèle aucun secret ; si { to } est fourni, fait un vrai essai SMTP direct
+// (pour remonter l'erreur exacte, que send() masquerait par son repli) puis un
+// envoi par le chemin de production (pour montrer le canal réellement utilisé).
+export async function diagnose({ to } = {}) {
+  const ps = platformSmtp()
+  const pass = process.env.SMTP_PASS || ''
+  const info = {
+    smtp_configured: !!ps,
+    smtp_host: process.env.SMTP_HOST || null,
+    smtp_port: Number(process.env.SMTP_PORT) || (ps ? 465 : null),
+    smtp_from: ps ? ps.from : null,
+    pass_present: !!pass,
+    pass_has_spaces: /\s/.test(pass),           // Gmail : un mot de passe d'application avec espaces peut être refusé
+    pass_length: pass.length,
+    resend_configured: !!env('RESEND_API_KEY'),
+    mail_from: process.env.MAIL_FROM || process.env.SMTP_FROM || null,
+    resend_test_sender: (process.env.MAIL_FROM || '').includes('resend.dev'), // mode test : ne livre qu'au propriétaire Resend
+  }
+  if (!to) return { ...info, note: 'Ajoutez { to } pour effectuer un envoi de test réel.' }
+  // 1) Essai SMTP direct : révèle l'erreur exacte (identifiants refusés, injoignable…).
+  if (ps) {
+    try { await smtpSend({ ...ps, fromName: 'Dental Assist', to, subject: 'Diagnostic SMTP — Dental', text: 'Essai SMTP direct.', html: '<p>Essai SMTP direct.</p>' }); info.smtp_test = { ok: true } }
+    catch (e) { info.smtp_test = { ok: false, error: e.message } }
+  } else info.smtp_test = { skipped: 'SMTP non configuré' }
+  // 2) Chemin de production : montre le canal réellement emprunté (smtp / resend / skipped).
+  try { info.prod = await sendRaw({ to, subject: 'Diagnostic e-mail — Dental', html: '<p>Diagnostic du canal d\'envoi (chemin de production).</p>' }) }
+  catch (e) { info.prod = { ok: false, error: e.message } }
+  return info
+}
+
+export const mail = { welcomeTrial, paymentConfirmed, expiringSoon, blocked, teamAlert, sendRaw, codeReminder, licenseKey, otpCode, accountWelcome, passwordReset, diagnose }
