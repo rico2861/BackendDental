@@ -258,7 +258,7 @@ app.post('/api/login/owner/resend', loginLimiter, wrap(async (req, res) => {
   if (d.p !== 'ownerotp') return fail(res, 401, 'Défi invalide')
   const owner = (await q('select * from users where id=$1', [d.id])).rows[0]; if (!owner || owner.token_version !== d.tv) return fail(res, 400, 'Indisponible')
   const r = await sendEmailCode(q, owner, 'owner'); r.sent ? res.json(r) : fail(res, r.wait ? 429 : 503, r.reason) }))
-app.post('/api/logout', wrap(async (req, res) => { try { const d = jwt.verify(req.cookies.dl || '', SECRET); if (d.sid) await q('update user_sessions set revoked_at=now() where id=$1', [d.sid]) } catch {} res.clearCookie('dl'); res.json({ ok: true }) }))
+app.post('/api/logout', wrap(async (req, res) => { try { const d = jwt.verify(req.cookies.dl || '', SECRET); if (d.sid) await q('update user_sessions set revoked_at=now() where id=$1', [d.sid]) } catch {} res.clearCookie('dl', { httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/' }); res.json({ ok: true }) }))
 app.get('/api/me', auth, (req, res) => { const u = req.user
   res.json({ id: u.id, username: u.username, first_name: u.first_name, last_name: u.last_name, role: u.role, must_change_password: u.must_change_password, totp_enabled: u.totp_enabled, idle_minutes: u.idle,
     mfa_email: !!u.mfa_email, needs_2fa_setup: !u.must_change_password && adminish(u) && u.req2fa && !u.totp_enabled && !u.mfa_email,

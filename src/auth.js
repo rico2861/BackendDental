@@ -84,7 +84,12 @@ export function setCookie(res, token) {
   const crossSite = process.env.SAAS_CROSS_SITE === 'true'
   res.cookie(COOKIE, token, { httpOnly: true, sameSite: crossSite ? 'none' : 'lax', secure: crossSite || process.env.NODE_ENV === 'production', maxAge: IDLE_ADMIN() * 1000 })
 }
-export function clearCookie(res) { res.clearCookie(COOKIE) }
+export function clearCookie(res) {
+  // Pour effacer un cookie cross-site (SameSite=None; Secure), le Set-Cookie d'effacement
+  // doit porter LES MÊMES attributs, sinon le navigateur l'ignore et la session persiste.
+  const crossSite = process.env.SAAS_CROSS_SITE === 'true'
+  res.clearCookie(COOKIE, { httpOnly: true, sameSite: crossSite ? 'none' : 'lax', secure: crossSite || process.env.NODE_ENV === 'production', path: '/' })
+}
 
 export async function requireAdmin(req, res, next) {
   try {
