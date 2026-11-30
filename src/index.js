@@ -39,4 +39,30 @@ root.listen(PORT, () => {
   console.log('  SaaS      : /saas/*')
   console.log('  Logiciel  : /*')
 })
-saasInit().then(() => { saasReady = true; console.log('SaaS prêt') }).catch(e => { console.error('Démarrage SaaS :', e); process.exit(1) })
+// Démarrage SaaS RÉSILIENT : on réessaie avec un délai progressif plutôt que de
+// tuer le process à la moindre erreur de base (ce qui, sur Render, provoque une
+// BOUCLE de redémarrage : crash → redémarrage → crash… qui peut durer longtemps).
+// Causes typiques absorbées ici : base Supabase en reprise, coupure réseau brève.
+// Si la base reste injoignable, le process RESTE EN VIE (pas de process.exit) :
+//   • /healthz et le logiciel clinique (/) continuent de répondre ;
+//   • /saas/* renvoie 503 WARMING ;
+//   • une nouvelle tentative a lieu en arrière-plan toutes les 60 s (auto-réparation).
+async function bootSaas() {
+  const MAX = 8
+  for (let i = 1; i <= MAX; i++) {
+    try { await saasInit(); saasReady = true; console.log('SaaS prêt'); return }
+    catch (e) {
+      console.error(`Démarrage SaaS — tentative ${i}/${MAX} : ${e.message}`)
+      if (i === MAX) break
+      await new Promise(r => setTimeout(r, Math.min(30000, 2000 * i)))   // 2s, 4s, … plafonné à 30s
+    }
+  }
+  console.error('SaaS non initialisé (base injoignable ?). Le service reste en ligne ; nouvelles tentatives toutes les 60 s.')
+  const retry = setInterval(() => {
+    saasInit()
+      .then(() => { saasReady = true; clearInterval(retry); console.log('SaaS prêt (reprise automatique)') })
+      .catch(e => console.error('Reprise SaaS : ' + e.message))
+  }, 60000)
+  retry.unref?.()
+}
+bootSaas()
