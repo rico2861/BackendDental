@@ -28,11 +28,22 @@ export function _setFetch(f) { fetchImpl = f }
 async function send(to, subject, html, as = 'client') {
   if (!to) return { skipped: 'no_to' }
   const rt = env('MAIL_REPLY_TO') || env('MAIL_SUPPORT')
-  // 1) SMTP plateforme (ex. Gmail) EN PRIORITÉ si configuré — « tout en Gmail ».
+  // Repli Resend : DÉSACTIVÉ par défaut. On veut « tout en Gmail » ; basculer en douce sur
+  // Resend masquerait un échec Gmail et enverrait par le mauvais expéditeur. Pour réactiver
+  // le repli (ex. secours si Gmail atteint sa limite quotidienne) : MAIL_FALLBACK_RESEND=true.
+  const allowResend = /^(1|true|oui|yes|on)$/i.test(env('MAIL_FALLBACK_RESEND') || '')
+  // 1) SMTP plateforme (Gmail) — canal unique quand il est configuré.
   const ps = platformSmtp()
-  if (ps) { try { await smtpSend({ ...ps, fromName: 'Dental Assist', replyTo: rt, to, subject, html }); return { ok: true, via: 'smtp' } } catch (e) { console.error('[mail] SMTP échec, repli Resend', e.message) } }
-  // 2) Resend en REPLI automatique (ou si aucun SMTP) — protège si Gmail atteint sa limite quotidienne.
-  if (env('RESEND_API_KEY')) {
+  if (ps) {
+    try { await smtpSend({ ...ps, fromName: 'Dental Assist', replyTo: rt, to, subject, html }); return { ok: true, via: 'smtp' } }
+    catch (e) {
+      console.error('[mail] SMTP (Gmail) échec :', e.message)
+      if (!allowResend) return { ok: false, via: 'smtp', error: e.message }   // Gmail uniquement : on remonte l'échec, pas de repli
+      console.error('[mail] repli Resend activé (MAIL_FALLBACK_RESEND)')
+    }
+  }
+  // 2) Resend : seulement si aucun SMTP configuré, OU si le repli a été explicitement autorisé.
+  if (env('RESEND_API_KEY') && (!ps || allowResend)) {
     try {
       const payload = { from: FROM()[as], to, subject, html }; if (rt) payload.reply_to = rt
       const r = await fetchImpl('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env('RESEND_API_KEY')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -213,6 +224,7 @@ export async function diagnose({ to } = {}) {
     pass_length: pass.length,                    // longueur brute (telle que saisie sur Render)
     pass_effective_length: ps ? ps.pass.length : null, // longueur réellement envoyée (16 attendu pour Gmail)
     resend_configured: !!env('RESEND_API_KEY'),
+    resend_fallback_enabled: /^(1|true|oui|yes|on)$/i.test(env('MAIL_FALLBACK_RESEND') || ''), // repli désactivé par défaut (Gmail uniquement)
     mail_from: process.env.MAIL_FROM || process.env.SMTP_FROM || null,
     resend_test_sender: (process.env.MAIL_FROM || '').includes('resend.dev'), // mode test : ne livre qu'au propriétaire Resend
   }
