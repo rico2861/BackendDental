@@ -169,9 +169,31 @@ export function otpCode({ to, clinic, code, minutes = 10 }) {
   return send(to, `Votre code de connexion Dental : ${code}`, layout(`Code de connexion : ${code}`, body), 'client')
 }
 
+// Bienvenue après création du compte abonné (explique les 3 étapes).
+export function accountWelcome({ to, clinic }) {
+  const app = env('PUBLIC_APP_URL') || SITE() || '#'
+  const body = `${hero('👋', '#eff6ff', 'Bienvenue sur Dental Assist', esc(clinic))}
+    ${greet(clinic)}
+    ${para('Votre compte est créé. Voici les 3 étapes pour ouvrir votre clinique :')}
+    ${kv([['1. Activer une licence', 'Essai gratuit 15 jours ou abonnement'], ['2. Créer le super-admin', 'Le compte propriétaire du logiciel'], ['3. Accéder à la clinique', 'Connexion avec votre clé de licence']])}
+    ${btn('Ouvrir mon espace abonnement', app + '#abonnement')}
+    <p style="margin:18px 0 0;color:${B.muted};font-size:12.5px;text-align:center">Besoin d'aide ? <a href="mailto:${SUPPORT()}">${SUPPORT()}</a></p>`
+  return send(to, 'Bienvenue sur Dental Assist — vos 3 étapes', layout('Votre compte Dental Assist est prêt.', body), 'client')
+}
+
+// Code de réinitialisation du mot de passe (compte abonné, en libre-service).
+export function passwordReset({ to, clinic, code, minutes = 15 }) {
+  const body = `${hero('🔑', '#fff7ed', 'Réinitialisation du mot de passe', esc(clinic))}
+    ${greet(clinic)}
+    ${para(`Vous avez demandé à réinitialiser le mot de passe de votre espace abonnement. Saisissez ce code pour choisir un nouveau mot de passe. Il expire dans <strong>${minutes} minutes</strong>.`)}
+    ${codeBox('Code de réinitialisation', code)}
+    ${alertBox("Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : votre mot de passe reste inchangé.", 'info')}`
+  return send(to, `Code de réinitialisation Dental : ${code}`, layout(`Code de réinitialisation : ${code}`, body), 'client')
+}
+
 // Envoi « brut » (relais depuis l'app clinique : codes de connexion, etc.) — garde le HTML de l'app.
 export async function sendRaw({ to, subject, html, text }) {
   return send(to, subject, html || esc(text || '').replace(/\n/g, '<br>'), 'client')
 }
 
-export const mail = { welcomeTrial, paymentConfirmed, expiringSoon, blocked, teamAlert, sendRaw, codeReminder, licenseKey, otpCode }
+export const mail = { welcomeTrial, paymentConfirmed, expiringSoon, blocked, teamAlert, sendRaw, codeReminder, licenseKey, otpCode, accountWelcome, passwordReset }

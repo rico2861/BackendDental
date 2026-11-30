@@ -228,9 +228,40 @@ export async function registerAccount({ name, email, password, phone, city, addr
   await q(`insert into saas.clinics(id,name,email,phone,city,address,status,display_name,password_hash)
            values ($1,$2,$3,$4,$5,$6,'registered',$2,$7)`, [id, name, e, phone || null, city || null, address || null, hash])
   await event(id, 'account_created', {})
+  safe(mail.accountWelcome({ to: e, clinic: name }))   // bienvenue + 3 étapes
   safe(mail.teamAlert({ subject: 'Nouveau compte', html: `${esc(name)} — ${esc(e)}` }))
   const clinic = (await q('select * from saas.clinics where id=$1', [id])).rows[0]
   return { token: clientToken(clinic), clinic: publicClinic(clinic) }
+}
+
+// Mot de passe oublié (compte abonné) : envoie un code par e-mail. Réponse générique (ne révèle pas si le compte existe).
+export async function requestAccountReset(email) {
+  const e = String(email || '').trim().toLowerCase()
+  const c = (await q('select * from saas.clinics where lower(email)=$1', [e])).rows[0]
+  if (c) {
+    const recent = (await q("select count(*)::int n from saas.otps where clinic_id=$1 and key='reset' and created_at > now() - interval '3 minutes'", [c.id])).rows[0].n
+    if (recent < 3) {
+      const code = genOtp()
+      await q("insert into saas.otps(clinic_id,key,code_hash,expires_at) values ($1,'reset',$2, now()+interval '15 minutes')", [c.id, hashCode(code)])
+      safe(mail.passwordReset({ to: c.email, clinic: c.name, code, minutes: 15 }))
+      await event(c.id, 'account_reset_requested', {})
+    }
+  }
+  return { sent: true, email: c ? maskEmail(c.email) : null }
+}
+
+// Réinitialise le mot de passe de l'abonné via le code reçu par e-mail.
+export async function resetAccountPassword({ email, code, password } = {}) {
+  const e = String(email || '').trim().toLowerCase()
+  if (String(password || '').length < 6) throw err(400, 'Mot de passe trop court (6 caractères minimum)')
+  const c = (await q('select * from saas.clinics where lower(email)=$1', [e])).rows[0]
+  if (!c) throw err(400, 'Code incorrect ou expiré')
+  const o = (await q("select * from saas.otps where clinic_id=$1 and key='reset' and consumed=false and expires_at>now() order by created_at desc limit 1", [c.id])).rows[0]
+  if (!o || o.code_hash !== hashCode(String(code || '').trim())) { if (o) await q('update saas.otps set attempts=attempts+1 where id=$1', [o.id]); throw err(400, 'Code incorrect ou expiré') }
+  await q('update saas.otps set consumed=true where id=$1', [o.id])
+  await q('update saas.clinics set password_hash=$2, updated_at=now() where id=$1', [c.id, bcrypt.hashSync(String(password), 10)])
+  await event(c.id, 'account_password_reset_self', {})
+  return { ok: true, token: clientToken(c) }
 }
 
 export async function loginAccount(email, password) {
