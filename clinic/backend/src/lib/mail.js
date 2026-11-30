@@ -36,7 +36,13 @@ export const resendReady = () => !!process.env.RESEND_API_KEY
 // SMTP de la plateforme (env) : expéditeur unique pour toute l'application (ex. Hostinger)
 export const platformSmtp = () => {
   const host = process.env.SMTP_HOST; if (!host) return null
-  const user = process.env.SMTP_USER || '', pass = process.env.SMTP_PASS || ''
+  const user = process.env.SMTP_USER || ''
+  let pass = process.env.SMTP_PASS || ''
+  // Gmail affiche le mot de passe d'application en 4 groupes séparés par des espaces
+  // (ex. « hebs vqmy hdeq caqo »), mais ceux-ci sont DÉCORATIFS : le serveur attend
+  // 16 caractères sans espace, sinon l'authentification est refusée. On les retire
+  // automatiquement pour Gmail afin que la valeur copiée-collée fonctionne telle quelle.
+  if (/gmail\.com|googlemail/i.test(host)) pass = pass.replace(/\s+/g, '')
   if (!user || !pass) return null
   // Expéditeur de l'enveloppe SMTP : on privilégie SMTP_FROM (ex. Gmail), car un serveur
   // comme Gmail n'accepte d'envoyer qu'au nom du compte authentifié. Repli : MAIL_FROM, puis l'utilisateur.

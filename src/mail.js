@@ -209,8 +209,9 @@ export async function diagnose({ to } = {}) {
     smtp_port: Number(process.env.SMTP_PORT) || (ps ? 465 : null),
     smtp_from: ps ? ps.from : null,
     pass_present: !!pass,
-    pass_has_spaces: /\s/.test(pass),           // Gmail : un mot de passe d'application avec espaces peut être refusé
-    pass_length: pass.length,
+    pass_has_spaces: /\s/.test(pass),           // espaces dans la variable brute (retirés automatiquement pour Gmail)
+    pass_length: pass.length,                    // longueur brute (telle que saisie sur Render)
+    pass_effective_length: ps ? ps.pass.length : null, // longueur réellement envoyée (16 attendu pour Gmail)
     resend_configured: !!env('RESEND_API_KEY'),
     mail_from: process.env.MAIL_FROM || process.env.SMTP_FROM || null,
     resend_test_sender: (process.env.MAIL_FROM || '').includes('resend.dev'), // mode test : ne livre qu'au propriétaire Resend
